@@ -6,9 +6,8 @@ tracks how often each task should happen per area, records completions with one
 action, estimates each area's condition from elapsed time vs. expected frequency,
 and surfaces a small prioritised list of what probably needs attention.
 
-Part of the in-house suite (Argon, Boron, Carbon, Atlas, Neon, Oxygen). Stack:
-Next.js 15 + TypeScript, Prisma + PostgreSQL, NextAuth v5 (Credentials), Tailwind
-v4 + shadcn/ui, Vitest.
+Stack: Next.js 15 + TypeScript, Prisma + PostgreSQL, NextAuth v5 (Credentials),
+Tailwind v4 + shadcn/ui, Vitest.
 
 > **Status:** early build. Delivered: auth, full schema, the scoring engine
 > (unit-tested), Zones/Areas management, and the task-type library (CRUD +
@@ -27,23 +26,13 @@ v4 + shadcn/ui, Vitest.
 ### 1. Clone and install
 
 ```bash
-git clone <repo-url> zinc
+git clone https://github.com/srayner/zinc.git
 cd zinc
 npm install
 ```
 
 The repo ships an `.npmrc` allow-listing the packages that need install scripts
-(esbuild, Prisma, Tailwind oxide). Keep it.
-
-`npm install` also runs `prepare`, which points `core.hooksPath` at `.githooks/`
-and configures non-fast-forward merges into `main`. The `pre-commit` hook
-auto-bumps the patch version in `package.json` on every commit made on `main`
-(feature branches are left alone). To set it up manually:
-
-```bash
-git config core.hooksPath .githooks
-git config branch.main.mergeoptions '--no-ff --no-commit'
-```
+(esbuild, Prisma, Tailwind oxide).
 
 ### 2. Configure environment variables
 
@@ -58,23 +47,19 @@ Then edit `.env`:
 | `DATABASE_URL` | PostgreSQL connection string, e.g. `postgresql://user:password@localhost:5432/zinc?schema=public` |
 | `AUTH_SECRET` | NextAuth signing secret — generate with `npx auth secret` or `openssl rand -base64 32` |
 | `AUTH_URL` | Base URL, `http://localhost:3007` in dev |
-| `USER_PASSWORD_USER` | Password for the seeded `user@example.com` account |
-| `USER_PASSWORD_ADMIN` | Password for the seeded `admin@example.com` account |
+| `USER_PASSWORD_USER` | Password for the seeded `user@example.com` account (defaults to `password`) |
+| `USER_PASSWORD_ADMIN` | Password for the seeded `admin@example.com` account (defaults to `admin`) |
 
 `.env*` is gitignored (except `.env.example`).
 
-### 3. Generate the Prisma client and build the database schema
+### 3. Create the database schema
 
 ```bash
-npx prisma generate         # writes the client to lib/generated/prisma (gitignored)
-npx prisma migrate deploy   # apply existing migrations
-# or, when changing the schema:
-npx prisma migrate dev && npx prisma generate
+npx prisma migrate deploy
 ```
 
-Prisma 7 notes: the CLI reads `prisma.config.ts` (schema, migrations, seed command and
-`DATABASE_URL`, loaded from `.env` by dotenv). `migrate dev` no longer regenerates the
-client or seeds, so run `npx prisma generate` and `npm run seed` yourself.
+The Prisma client is generated automatically when you run `npm run seed`,
+`npm run dev`, `npm run build` or the tests.
 
 ### 4. Seed the database
 
@@ -82,7 +67,7 @@ client or seeds, so run `npx prisma generate` and `npm run seed` yourself.
 npm run seed
 ```
 
-Wipes all existing data, then creates two demo accounts
+**Wipes all existing data**, then creates two demo accounts
 (`user@example.com` / `admin@example.com`), the four zones, and a handful of
 placeholder areas and task types to exercise the UI.
 
@@ -92,7 +77,8 @@ placeholder areas and task types to exercise the UI.
 npm run dev
 ```
 
-Open http://localhost:3007 and sign in with `user@example.com`.
+Open http://localhost:3007 and sign in with `user@example.com` and the password
+you set in `USER_PASSWORD_USER` (default `password`).
 
 ### 6. Run in production
 
@@ -101,14 +87,21 @@ npm run build
 npm start
 ```
 
-A multi-stage `Dockerfile` (Node 26) is included. The runtime image holds only
-production dependencies and the built app, with no dev or test tooling and no
-npm, and starts with `node` directly. The Prisma CLI is a production
-dependency, so migrations run from the image at the lockfile-pinned version:
+#### Optional: run with Docker
+
+If you use Docker, the repo includes a `Dockerfile`:
 
 ```bash
-docker run --rm -e DATABASE_URL=... <image> node node_modules/prisma/build/index.js migrate deploy
+docker build -t zinc .
+docker run --rm -e DATABASE_URL=... zinc node node_modules/prisma/build/index.js migrate deploy
+docker run -d -p 3000:3000 -e DATABASE_URL=... -e AUTH_SECRET=... -e AUTH_URL=http://localhost:3000 zinc
 ```
+
+The container serves the app on port 3000. Inside a container, `localhost` means
+the container itself, so `DATABASE_URL` must use an address the container can
+reach, such as `host.docker.internal` for a database on your own machine. Docker
+Desktop provides that name; with Docker Engine on Linux, add
+`--add-host=host.docker.internal:host-gateway` to both `docker run` commands.
 
 ## Available scripts
 
@@ -126,34 +119,13 @@ docker run --rm -e DATABASE_URL=... <image> node node_modules/prisma/build/index
 
 ## Testing
 
-Vitest, with two projects in `vitest.config.ts`:
+```bash
+npm run test:unit
+```
 
-- **node** — pure logic and server code (`lib/**`, `services/**`, `actions/**`,
-  `app/api/**`). The scoring/decay/scheduling engine in `lib/scoring/` has no UI
-  or data dependency and is fully covered here.
-- **components** — React components (`components/**`) under jsdom with React
-  Testing Library.
-
-Prisma is mocked globally in `vitest.setup.ts` via `vitest-mock-extended`; import
-`prismaMock` from `test/mocks/prisma.ts` in service tests.
+The tests use Vitest and don't need a database: Prisma is mocked.
 
 ## Theming
 
-Colour tokens are defined in `app/globals.css` for light (`:root`) and dark
-(`.dark`). The brand **primary is a sandy yellow**, paired with a deep warm-brown
-`--primary-foreground` so text/icons on primary surfaces keep strong contrast in
-both modes. Theme state is handled by `next-themes` (`ThemeProvider` in
-`app/layout.tsx`); a light / dark / system switcher lives in the top nav
-(`components/theme/ModeToggle.tsx`).
-
-## Development workflow
-
-- Never commit directly to `main`. Branch off `main` for every change; branch
-  names start with `feature/`.
-- Merge into `main` with `git merge --no-ff --no-commit feature/… && git commit`.
-  The `--no-commit` stops the merge so the finalising `git commit` runs the
-  `pre-commit` hook and the version bump lands in the merge commit. (Once
-  `prepare` has run, `branch.main.mergeoptions` adds `--no-ff --no-commit`
-  automatically, so `git merge feature/…` on `main` is enough.)
-- The patch version in `package.json` is bumped automatically on each commit to
-  `main`; don't bump it by hand.
+Zinc has light and dark themes. Switch between light, dark and your system
+setting with the toggle in the top navigation.
